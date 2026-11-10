@@ -1385,44 +1385,127 @@ type CountryEntry = {
   exact?: readonly string[];
 };
 
-// Коди країн, згаданих у тексті (назва, локація, опис).
-export function detectForeignCountryCodes(text: string): string[] {
-  const words = text
+function tokenizeCyrillic(text: string): string[] {
+  return text
     .toLowerCase()
     .replace(/[^а-яіїєґ]+/g, " ")
     .split(" ")
     .filter(Boolean);
-  const found: string[] = [];
-  for (const c of WORK_ABROAD_COUNTRIES as readonly CountryEntry[]) {
-    const hit = words.some(
-      (w) =>
-        (c.exact?.includes(w) ?? false) ||
-        c.roots.some((r) => w.startsWith(r) && w.length - r.length <= 2),
-    );
-    if (hit) found.push(c.value);
-  }
-  return found;
 }
 
-// Схоже на працевлаштування за кордоном: згадана іноземна країна або
-// прямий вислів "робота/працевлаштування/виїзд за кордон". Просте "досвід
-// роботи за кордоном" (локальна вакансія) сюди не потрапляє.
+function countryCodesForWord(w: string): string[] {
+  const codes: string[] = [];
+  for (const c of WORK_ABROAD_COUNTRIES as readonly CountryEntry[]) {
+    const hit =
+      (c.exact?.includes(w) ?? false) ||
+      c.roots.some((r) => w.startsWith(r) && w.length - r.length <= 2);
+    if (hit) codes.push(c.value);
+  }
+  return codes;
+}
+
+// Коди країн, згаданих у тексті БЕЗ урахування контексту (для поля
+// "локація": там країна — це завжди місце роботи).
+export function detectForeignCountryCodes(text: string): string[] {
+  const found = new Set<string>();
+  for (const w of tokenizeCyrillic(text)) {
+    countryCodesForWord(w).forEach((c) => found.add(c));
+  }
+  return [...found];
+}
+
+// Контекст, у якому країна означає НЕ місце роботи, а клієнтів, ринок чи
+// походження: "замовники з США", "клієнти зі Швейцарії", "ринок
+// Німеччини", "компанія з Польщі". Українська IT-компанія цілком може
+// працювати з іноземними замовниками — це не працевлаштування за кордоном.
+const CLIENT_CONTEXT_WORDS = new Set([
+  "з", "зі", "із", "від",
+  "ринок", "ринку", "ринки", "ринків", "ринках",
+]);
+const CLIENT_CONTEXT_PREFIXES = [
+  "клієнт", "замовник", "партнер", "інвестор", "постачальник", "покупц",
+  "експорт",
+];
+// Назви регіонів, які не є країнами зі списку, але стоять у тих самих
+// переліках ("замовники з ЄС та США"): не скидають режим пропуску, інакше
+// "США" після "ЄС" було б хибно сприйняте як місце роботи.
+const REGION_WORDS = new Set([
+  "єс", "європи", "європа", "європу", "європі", "європою",
+  "азії", "азія", "америки", "америка", "африки", "африка",
+]);
+const LIST_CONJUNCTIONS = new Set(["та", "і", "й", "або", "чи"]);
+
+// Коди країн як МІСЦЯ РОБОТИ в тексті (назва, опис). Після слова-тригера
+// ("з", "клієнти", "ринок"…) наступні країни пропускаються, зокрема в
+// переліку "клієнти з США, Німеччини та Франції"; режим скидається першим
+// словом, що не країна, не регіон і не сполучник.
+export function detectWorkLocationCountryCodes(text: string): string[] {
+  const found = new Set<string>();
+  let skip = false;
+  for (const w of tokenizeCyrillic(text)) {
+    if (
+      CLIENT_CONTEXT_WORDS.has(w) ||
+      CLIENT_CONTEXT_PREFIXES.some((p) => w.startsWith(p))
+    ) {
+      skip = true;
+      continue;
+    }
+    const codes = countryCodesForWord(w);
+    if (codes.length > 0) {
+      if (!skip) codes.forEach((c) => found.add(c));
+      continue;
+    }
+    if (LIST_CONJUNCTIONS.has(w) || REGION_WORDS.has(w)) continue;
+    skip = false;
+  }
+  return [...found];
+}
+
+// Слова "віза" у всіх відмінках — окремі цілі слова, а не корінь: голе "віз"
+// збігалось би з "віз" (візок).
+const VISA_WORDS = new Set([
+  "віза", "візи", "візі", "візу", "візою",
+  "візова", "візової", "візові", "візову", "візовою", "візових", "візовий",
+  "візового", "візовим",
+]);
+
+// Схоже на працевлаштування за кордоном. Ознаки:
+//  - згадана іноземна країна як МІСЦЕ роботи (локація; назва/опис — не в
+//    контексті клієнтів чи ринку);
+//  - прямий вислів "робота/працевлаштування/виїзд/переїзд за кордон";
+//  - віза ("робоча віза", "візова підтримка") або карта побиту.
+// НЕ ознаки (можуть бути в звичайній українській вакансії): мова чи
+// національність ("англійська мова", "французька кухня"), "закордонні
+// клієнти", "замовники з США", "міжнародна компанія", "досвід роботи за
+// кордоном" — українська IT-компанія цілком може працювати з іноземними
+// замовниками.
 export function looksLikeWorkAbroad(
   title: string,
   description: string,
   location: string | null | undefined,
 ): boolean {
-  const text = `${title} ${description} ${location ?? ""}`;
-  if (detectForeignCountryCodes(text).length > 0) return true;
+  if (detectForeignCountryCodes(location ?? "").length > 0) return true;
+  if (detectWorkLocationCountryCodes(`${title} ${description}`).length > 0) {
+    return true;
+  }
+
   // "Досвід роботи за кордоном" / "стаж роботи за кордоном" — вимога до
   // кандидата в локальній вакансії, а не пропозиція роботи за кордоном:
   // вилучаємо такі фрази, перш ніж шукати "робота за кордон".
-  const withoutExperience = text
+  const withoutExperience = `${title} ${description} ${location ?? ""}`
     .toLowerCase()
     .replace(/(досвід|стаж)\S*\s+(?:\S+\s+)?робот\S*\s+за\s+кордон\S*/g, " ");
-  return /(робот\S*|працевлаштуван\S*|вакансі\S*|виїзд\S*)\s+за\s+кордон/.test(
-    withoutExperience,
-  );
+
+  if (
+    /(робот\S*|працевлаштуван\S*|вакансі\S*|виїзд\S*|переїзд\S*|переїх\S*|виїх\S*|виїжджа\S*)\s+(?:\S+\s+)?за\s+кордон/.test(
+      withoutExperience,
+    )
+  ) {
+    return true;
+  }
+  if (/карт\S*\s+побиту/.test(withoutExperience)) return true;
+
+  return tokenizeCyrillic(withoutExperience).some((w) => VISA_WORDS.has(w));
 }
 
 // Єдина перевірка для вакансій за кордоном (POST і PATCH користуються нею,

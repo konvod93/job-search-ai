@@ -343,6 +343,55 @@ export async function PATCH(
         ? parsed.data.subcategory
         : row.job.subcategory;
 
+    // Робота за кордоном — перевірка Переліку Мінекономіки та країн
+    // декларації, незалежно від isLowTrust; див. POST /api/jobs та
+    // workAbroadGateError у job-options.ts.
+    const effectiveIsForeignVesselCrewing =
+      parsed.data.isForeignVesselCrewing ?? row.job.isForeignVesselCrewing;
+    const effectiveWorkAbroadCountry =
+      parsed.data.workAbroadCountry !== undefined
+        ? parsed.data.workAbroadCountry
+        : row.job.workAbroadCountry;
+    const isAbroad =
+      !!effectiveWorkAbroadCountry ||
+      (effectiveCategory === "maritime_transport" &&
+        effectiveIsForeignVesselCrewing);
+    const abroadError = workAbroadGateError({
+      isAbroad,
+      country: effectiveWorkAbroadCountry,
+      verified: row.verificationStatus === "verified",
+      listDate: row.intermediaryListDate,
+      declaredCountries: row.intermediaryCountries,
+    });
+    if (abroadError) {
+      return NextResponse.json({ error: abroadError }, { status: 403 });
+    }
+
+    if (
+      !isAbroad &&
+      updates.status !== "pending_review" &&
+      looksLikeWorkAbroad(
+        title,
+        description,
+        parsed.data.location ?? row.job.location,
+      )
+    ) {
+      updates.status = "pending_review";
+      updates.moderationCategory = "other";
+      updates.moderationReason =
+        "Схоже на працевлаштування за кордоном (згадано іноземну країну або «роботу за кордоном»), але вакансію не позначено як роботу за кордоном і країну не вказано. Посередник має бути в Переліку Мінекономіки й мати цю країну в декларації. Якщо це вакансія за кордоном — позначте країну, якщо ні — потрібен ручний розгляд.";
+    }
+
+    // УВАГА: далі гейти, що звіряють ЛІЦЕНЗІЮ чи ВИД ДІЯЛЬНОСТІ роботодавця з
+    // категорією (медична ліцензія, КВЕД шоу-бізнесу/рибальства/догляду,
+    // житлові об'єкти), пропускаються для вакансій за кордоном: там
+    // роботодавець — посередник у Переліку Мінекономіки (його КВЕД —
+    // працевлаштування), а не кінцевий роботодавець в Україні, тож
+    // українська медліцензія чи профільний КВЕД не мають сенсу. Його
+    // перевіряє саме гейт вище (верифікація, Перелік, країна в декларації).
+    // Гейти "лише юрособа" (AGENCY_ONLY: аніматори, судна) і перевірки за
+    // ТЕКСТОМ (нелегальна медицина, тиск на боржників) лишаються як були.
+
     // Ролі, де достатньо звичайної верифікації (ФОП з ліцензією — ок), але
     // анонім/неверифікований — ні. Незалежно від isLowTrust нижче, бо
     // верифікований ФОП взагалі не потрапляє в той блок.
@@ -365,6 +414,7 @@ export async function PATCH(
     // POST /api/jobs та біля matchesFacilityServiceActivity/
     // mentionsResidentialPremise у trust-gate.ts.
     if (
+      !isAbroad &&
       isFacilityServicePrivateHireRiskSubcategory(
         effectiveCategory,
         effectiveSubcategory,
@@ -389,6 +439,7 @@ export async function PATCH(
     // Медицина: ліцензія на медичну практику обов'язкова для будь-якого
     // роботодавця (зокрема зі штатним медпунктом) — див. POST /api/jobs.
     if (
+      !isAbroad &&
       requiresMedicalLicense(effectiveCategory, effectiveSubcategory) &&
       !row.medicalLicenseNumber?.trim()
     ) {
@@ -404,6 +455,7 @@ export async function PATCH(
     // Медсестра / медбрат / сиділка поза категорією "Медицина" — див.
     // POST /api/jobs.
     if (
+      !isAbroad &&
       titleImpliesMedicalPractice(
         effectiveCategory,
         effectiveSubcategory,
@@ -442,7 +494,7 @@ export async function PATCH(
 
     // ФОП у патронажі: вид діяльності має підтверджувати догляд — див.
     // POST /api/jobs.
-    if (isPatronage && row.employerType === "fop") {
+    if (!isAbroad && isPatronage && row.employerType === "fop") {
       const careActivity = row.businessActivity?.trim() ?? "";
       if (!careActivity || !matchesCareServiceActivity(careActivity)) {
         return NextResponse.json(
@@ -458,6 +510,7 @@ export async function PATCH(
     // Медичні маніпуляції в побутовому догляді без ліцензії — див.
     // POST /api/jobs.
     if (
+      !isAbroad &&
       isPatronage &&
       updates.status !== "pending_review" &&
       !row.medicalLicenseNumber?.trim() &&
@@ -472,6 +525,7 @@ export async function PATCH(
     // Змішаний варіант (вимірювання тиску/цукру, журнал) — на модерацію,
     // див. POST /api/jobs.
     if (
+      !isAbroad &&
       isPatronage &&
       updates.status !== "pending_review" &&
       mentionsCareMonitoring(title, description)
@@ -495,6 +549,7 @@ export async function PATCH(
     const effectiveEmploymentType =
       parsed.data.employmentType ?? row.job.employmentType;
     if (
+      !isAbroad &&
       effectiveCategory === "medical" &&
       (effectiveSubcategory === "doctors" ||
         effectiveSubcategory === "occupational_industrial_medicine") &&
@@ -540,45 +595,6 @@ export async function PATCH(
         "Вакансія колектора від роботодавця без номера в реєстрі колекторських компаній НБУ — потрібно перевірити, що це кредитор (банк/фінкомпанія зі своєю службою стягнення), а не колектор поза реєстром.";
     }
 
-    // Робота за кордоном — перевірка Переліку Мінекономіки та країн
-    // декларації, незалежно від isLowTrust; див. POST /api/jobs та
-    // workAbroadGateError у job-options.ts.
-    const effectiveIsForeignVesselCrewing =
-      parsed.data.isForeignVesselCrewing ?? row.job.isForeignVesselCrewing;
-    const effectiveWorkAbroadCountry =
-      parsed.data.workAbroadCountry !== undefined
-        ? parsed.data.workAbroadCountry
-        : row.job.workAbroadCountry;
-    const isAbroad =
-      !!effectiveWorkAbroadCountry ||
-      (effectiveCategory === "maritime_transport" &&
-        effectiveIsForeignVesselCrewing);
-    const abroadError = workAbroadGateError({
-      isAbroad,
-      country: effectiveWorkAbroadCountry,
-      verified: row.verificationStatus === "verified",
-      listDate: row.intermediaryListDate,
-      declaredCountries: row.intermediaryCountries,
-    });
-    if (abroadError) {
-      return NextResponse.json({ error: abroadError }, { status: 403 });
-    }
-
-    if (
-      !isAbroad &&
-      updates.status !== "pending_review" &&
-      looksLikeWorkAbroad(
-        title,
-        description,
-        parsed.data.location ?? row.job.location,
-      )
-    ) {
-      updates.status = "pending_review";
-      updates.moderationCategory = "other";
-      updates.moderationReason =
-        "Схоже на працевлаштування за кордоном (згадано іноземну країну або «роботу за кордоном»), але вакансію не позначено як роботу за кордоном і країну не вказано. Посередник має бути в Переліку Мінекономіки й мати цю країну в декларації. Якщо це вакансія за кордоном — позначте країну, якщо ні — потрібен ручний розгляд.";
-    }
-
     // Шоу-бізнес — див. детальний коментар у POST /api/jobs: приватного
     // найму тут немає в принципі, гейт теж поза isLowTrust.
     if (effectiveCategory === "show_business") {
@@ -591,7 +607,7 @@ export async function PATCH(
           { status: 403 },
         );
       }
-      if (row.employerType === "fop") {
+      if (row.employerType === "fop" && !isAbroad) {
         const activity = row.businessActivity?.trim() ?? "";
         if (!activity || !matchesShowBusinessActivity(activity)) {
           return NextResponse.json(
@@ -653,6 +669,7 @@ export async function PATCH(
       }
 
       if (
+        !isAbroad &&
         isFishingSubcategory(effectiveCategory, effectiveSubcategory) &&
         row.employerType === "fop"
       ) {
