@@ -38,3 +38,25 @@ export function isMilGovUaDomain(email: string): boolean {
   const domain = email.split("@")[1]?.toLowerCase();
   return domain === "mil.gov.ua" || (domain?.endsWith(".mil.gov.ua") ?? false);
 }
+
+// Чи пошта роботодавця на домені його сайту (hr@acme.be і https://www.acme.be).
+// Сигнал для адмін-верифікації зарубіжної компанії: шахрай з безкоштовною
+// поштою чи чужим доменом цього не пройде. Піддомен сайту вважається збігом
+// (mail.acme.be → acme.be), підрядок — ні (fakeacme.be ≠ acme.be).
+export function emailMatchesWebsite(
+  email: string | null | undefined,
+  website: string | null | undefined,
+): boolean {
+  if (!email || !website) return false;
+  const emailDomain = email.split("@")[1]?.toLowerCase().trim();
+  if (!emailDomain) return false;
+  let host: string;
+  try {
+    host = new URL(website.includes("://") ? website : `https://${website}`)
+      .hostname.toLowerCase()
+      .replace(/^www\./, "");
+  } catch {
+    return false;
+  }
+  return emailDomain === host || emailDomain.endsWith(`.${host}`);
+}

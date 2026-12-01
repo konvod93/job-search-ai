@@ -31,6 +31,7 @@ import {
   WORK_ABROAD_COUNTRY_CODES,
   workAbroadGateError,
   looksLikeWorkAbroad,
+  FOREIGN_EMPLOYER_BLOCKED_CATEGORIES,
 } from "@/lib/job-options";
 
 const CATEGORY_VALUES = [
@@ -364,12 +365,44 @@ export async function POST(request: Request) {
     // ліцензування скасоване, тепер посередник має бути в Переліку
     // Мінекономіки й може відправляти людей лише в країни зі своєї
     // декларації. Див. workAbroadGateError у job-options.ts.
+    //
+    // Зарубіжна компанія з ПРЯМИМ наймом (employerType="foreign",
+    // напр. бельгійська ІТ-компанія й програміст з Харкова віддалено) —
+    // НЕ посередник, тож Перелік Мінекономіки на неї не поширюється. Але
+    // для неї суворіше, ніж для українців: без верифікації вакансії не
+    // публікуються взагалі (немає ЄДРПОУ/ІПН, а "віддалена робота в
+    // європейській компанії" — типове прикриття шахрайства), і вона не
+    // може заходити в категорії держави та силових структур.
+    const isForeignDirect = employerProfile.employerType === "foreign";
+    if (isForeignDirect && employerProfile.verificationStatus !== "verified") {
+      return NextResponse.json(
+        {
+          error:
+            "Зарубіжні компанії публікують вакансії лише після верифікації. Вкажіть у профілі реєстраційний номер/VAT, країну реєстрації та сайт компанії: адмін звірить їх із реєстром вашої країни та перевірить, що поштова адреса на домені сайту.",
+        },
+        { status: 403 },
+      );
+    }
+    if (
+      isForeignDirect &&
+      FOREIGN_EMPLOYER_BLOCKED_CATEGORIES.has(parsed.data.category)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Зарубіжні компанії не можуть публікувати вакансії в категоріях державних органів та військових професій.",
+        },
+        { status: 403 },
+      );
+    }
     const isAbroad =
       !!parsed.data.workAbroadCountry ||
       (parsed.data.category === "maritime_transport" &&
-        !!parsed.data.isForeignVesselCrewing);
+        !!parsed.data.isForeignVesselCrewing) ||
+      isForeignDirect;
     const abroadError = workAbroadGateError({
-      isAbroad,
+      // Перелік посередників перевіряється лише для НЕ-прямих роботодавців.
+      isAbroad: isAbroad && !isForeignDirect,
       country: parsed.data.workAbroadCountry,
       verified: employerProfile.verificationStatus === "verified",
       listDate: employerProfile.intermediaryListDate,

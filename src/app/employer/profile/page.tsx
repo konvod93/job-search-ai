@@ -45,6 +45,7 @@ export default async function EmployerProfilePage() {
           phoneVisible: profile.phoneVisible,
           employerType: profile.employerType ?? "",
           edrpou: profile.edrpou ?? "",
+          registrationCountry: profile.registrationCountry ?? "",
           businessActivity: profile.businessActivity ?? "",
           intermediaryListDate: profile.intermediaryListDate ?? "",
           intermediaryCountries: profile.intermediaryCountries ?? [],

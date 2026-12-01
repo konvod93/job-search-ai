@@ -3,10 +3,15 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { employerProfiles, users } from "@/db/schema";
 import { requireRole } from "@/lib/require-role";
-import { isGenericEmailDomain, isMilGovUaDomain } from "@/lib/email-domain";
+import {
+  isGenericEmailDomain,
+  isMilGovUaDomain,
+  emailMatchesWebsite,
+} from "@/lib/email-domain";
 import {
   EMPLOYER_TYPE_LABELS,
   WORK_ABROAD_COUNTRY_LABELS,
+  registrationNumberLabel,
 } from "@/lib/job-options";
 import { detectBaitPattern } from "@/lib/bait-heuristic";
 import EmployerVerificationActions from "@/components/employer-verification-actions";
@@ -98,6 +103,19 @@ export default async function AdminEmployersPage() {
                     ? "Пошта на безкоштовному сервісі"
                     : "Корпоративний домен пошти"}
                 </span>
+                {employer.employerType === "foreign" && (
+                  <span
+                    className={`rounded-full px-2 py-1 ${
+                      emailMatchesWebsite(email, employer.website)
+                        ? "bg-green-100 text-green-800"
+                        : "bg-red-100 text-red-800"
+                    }`}
+                  >
+                    {emailMatchesWebsite(email, employer.website)
+                      ? "Домен пошти збігається із сайтом"
+                      : "⚠ Домен пошти НЕ збігається із сайтом"}
+                  </span>
+                )}
                 {isMilEmail && (
                   <span className="rounded-full bg-blue-100 px-2 py-1 text-blue-800">
                     📧 Пошта на домені mil.gov.ua
@@ -111,9 +129,13 @@ export default async function AdminEmployersPage() {
               </div>
 
               <p className="text-sm">
-                {employer.employerType === "fop" ? "ІПН/РНОКПП" : "ЄДРПОУ"}:{" "}
+                {registrationNumberLabel(employer.employerType)}:{" "}
                 <a
-                  href={`https://www.google.com/search?q=%D0%84%D0%94%D0%A0%D0%9F%D0%9E%D0%A3+${employer.edrpou}`}
+                  href={
+                    employer.employerType === "foreign"
+                      ? `https://www.google.com/search?q=${encodeURIComponent(`${employer.edrpou} company registry`)}`
+                      : `https://www.google.com/search?q=%D0%84%D0%94%D0%A0%D0%9F%D0%9E%D0%A3+${employer.edrpou}`
+                  }
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-medium underline"
@@ -121,6 +143,45 @@ export default async function AdminEmployersPage() {
                   {employer.edrpou} (перевірити) ↗
                 </a>
               </p>
+
+              {employer.employerType === "foreign" && (
+                <div className="flex flex-col gap-1 text-sm">
+                  <p>
+                    Країна реєстрації:{" "}
+                    <span className="font-medium">
+                      {employer.registrationCountry
+                        ? (WORK_ABROAD_COUNTRY_LABELS[
+                            employer.registrationCountry
+                          ] ?? employer.registrationCountry)
+                        : "не вказано"}
+                    </span>
+                    {employer.website && (
+                      <>
+                        {" · "}
+                        <a
+                          href={
+                            employer.website.includes("://")
+                              ? employer.website
+                              : `https://${employer.website}`
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                        >
+                          відкрити сайт ↗
+                        </a>
+                      </>
+                    )}
+                  </p>
+                  <span className="text-xs text-neutral-500">
+                    Зарубіжна компанія з прямим наймом: ЄДРПОУ/ІПН немає.
+                    Звірте номер/VAT із реєстром її країни, перевірте, що
+                    сайт діючий і належить цій компанії, а пошта на домені
+                    сайту. Перевірте також, що це не клон справжньої
+                    компанії (інша країна чи домен).
+                  </span>
+                </div>
+              )}
 
               {employer.employerType === "fop" && (
                 <p className="text-sm">

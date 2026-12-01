@@ -7,6 +7,7 @@ import { employerProfiles } from "@/db/schema";
 import {
   FREE_TIER_EMPLOYER_TYPES,
   WORK_ABROAD_COUNTRY_CODES,
+  isValidRegistrationNumber,
 } from "@/lib/job-options";
 
 const EMPLOYER_TYPE_VALUES = [
@@ -14,6 +15,7 @@ const EMPLOYER_TYPE_VALUES = [
   "noncommercial",
   "military_security",
   "fop",
+  "foreign",
 ] as const;
 
 const updateSchema = z
@@ -32,12 +34,14 @@ const updateSchema = z
     phone: z.string().optional(),
     phoneVisible: z.boolean().optional(),
     employerType: z.enum(EMPLOYER_TYPE_VALUES).optional(),
-    edrpou: z
-      .string()
-      .refine(
-        (val) => val === "" || /^\d{8,10}$/.test(val),
-        "ЄДРПОУ/ІПН — 8-10 цифр",
-      )
+    // Формат залежить від типу (українські ЄДРПОУ/ІПН — цифри, зарубіжні
+    // номери/VAT — з літерами), тому перевіряється в обробнику за
+    // ефективним типом, див. isValidRegistrationNumber.
+    edrpou: z.string().max(20).optional(),
+    // Країна реєстрації зарубіжної компанії (employerType="foreign").
+    registrationCountry: z
+      .enum(WORK_ABROAD_COUNTRY_CODES)
+      .or(z.literal(""))
       .optional(),
     businessActivity: z.string().max(255).optional(),
     // Дата включення до Переліку посередників Мінекономіки (YYYY-MM-DD),
@@ -104,6 +108,8 @@ export async function PATCH(request: Request) {
   const [existing] = await db
     .select({
       edrpou: employerProfiles.edrpou,
+      website: employerProfiles.website,
+      registrationCountry: employerProfiles.registrationCountry,
       businessActivity: employerProfiles.businessActivity,
       intermediaryListDate: employerProfiles.intermediaryListDate,
       intermediaryCountries: employerProfiles.intermediaryCountries,
@@ -119,6 +125,40 @@ export async function PATCH(request: Request) {
 
   if (!existing) {
     return NextResponse.json({ error: "Профіль не знайдено" }, { status: 404 });
+  }
+
+  const effectiveType = parsed.data.employerType ?? existing.employerType;
+
+  // Формат номера — за ефективним типом (див. isValidRegistrationNumber).
+  const effectiveNumber = (parsed.data.edrpou ?? existing.edrpou ?? "").trim();
+  if (!isValidRegistrationNumber(effectiveType, effectiveNumber)) {
+    return NextResponse.json(
+      {
+        error:
+          effectiveType === "foreign"
+            ? "Реєстраційний номер/VAT: 4–20 символів (літери, цифри, пробіл, крапка, дефіс, слеш)"
+            : "ЄДРПОУ/ІПН — 8-10 цифр",
+      },
+      { status: 400 },
+    );
+  }
+
+  // Зарубіжна компанія без ЄДРПОУ/ІПН верифікується вручну адміном за
+  // номером у реєстрі своєї країни, сайтом і поштою на домені сайту — тож
+  // без країни реєстрації й сайту подавати номер на розгляд нема сенсу.
+  const effectiveCountry =
+    parsed.data.registrationCountry ?? existing.registrationCountry ?? "";
+  const effectiveWebsite = (parsed.data.website ?? existing.website ?? "").trim();
+  if (effectiveType === "foreign" && effectiveNumber) {
+    if (!effectiveCountry || !effectiveWebsite) {
+      return NextResponse.json(
+        {
+          error:
+            "Для зарубіжної компанії вкажіть країну реєстрації та сайт компанії — за ними адмін звіряє номер із реєстром.",
+        },
+        { status: 400 },
+      );
+    }
   }
 
   // Якщо employer вписав/змінив реєстраційний номер — автоматично подаємо
@@ -191,7 +231,26 @@ export async function PATCH(request: Request) {
     verificationStatus = "pending";
   }
 
-  const effectiveType = parsed.data.employerType ?? existing.employerType;
+  // Зміна типу роботодавця, країни реєстрації чи (для зарубіжної компанії)
+  // сайту скидає верифікацію: інакше верифікований український роботодавець
+  // міг би просто перемкнути тип на "зарубіжна компанія" й обійти
+  // перевірку, а вже верифікована компанія — підмінити сайт на чужий.
+  const typeChanged =
+    existing.employerType !== null && effectiveType !== existing.employerType;
+  const countryChanged =
+    parsed.data.registrationCountry !== undefined &&
+    parsed.data.registrationCountry !== (existing.registrationCountry ?? "");
+  const websiteChanged =
+    effectiveType === "foreign" &&
+    parsed.data.website !== undefined &&
+    parsed.data.website.trim() !== (existing.website ?? "").trim();
+  if (
+    (typeChanged || countryChanged || websiteChanged) &&
+    verificationStatus !== "unverified"
+  ) {
+    verificationStatus = "pending";
+  }
+
   const isFreeTier = effectiveType
     ? FREE_TIER_EMPLOYER_TYPES.has(effectiveType)
     : false;

@@ -33,6 +33,7 @@ export default function EmployerProfileForm({
     phoneVisible: boolean;
     employerType: EmployerType | "";
     edrpou: string;
+    registrationCountry: string;
     businessActivity: string;
     intermediaryListDate: string;
     intermediaryCountries: string[];
@@ -59,6 +60,9 @@ export default function EmployerProfileForm({
     initialValues.employerType,
   );
   const [edrpou, setEdrpou] = useState(initialValues.edrpou);
+  const [registrationCountry, setRegistrationCountry] = useState(
+    initialValues.registrationCountry,
+  );
   const [businessActivity, setBusinessActivity] = useState(
     initialValues.businessActivity,
   );
@@ -106,6 +110,7 @@ export default function EmployerProfileForm({
         phoneVisible,
         employerType: employerType || undefined,
         edrpou,
+        registrationCountry,
         businessActivity,
         intermediaryListDate,
         intermediaryCountries,
@@ -264,6 +269,19 @@ export default function EmployerProfileForm({
           </p>
         )}
 
+        {employerType === "foreign" && (
+          <p className="rounded bg-blue-50 px-2 py-2 text-xs text-blue-800">
+            Для компаній, що наймають напряму (наприклад, віддалена робота
+            з України в іноземній компанії). ЄДРПОУ/ІПН у вас немає, тож
+            адмін звіряє компанію вручну: номер у реєстрі вашої країни або
+            VAT, сайт компанії та поштова адреса на домені цього сайту
+            (hr@вашсайт.com — безкоштовна пошта не підійде). Вакансії можна
+            публікувати лише після верифікації. Якщо ви посередник, що
+            шукає людей для інших роботодавців, оберіть інший тип: для
+            посередників діє Перелік Мінекономіки.
+          </p>
+        )}
+
         <label htmlFor="edrpou" className="mt-2 text-sm text-neutral-600">
           {registrationNumberLabel(employerType || null)} (необов&apos;язково)
         </label>
@@ -271,14 +289,43 @@ export default function EmployerProfileForm({
           id="edrpou"
           value={edrpou}
           onChange={(e) => setEdrpou(e.target.value)}
-          placeholder="12345678"
+          placeholder={employerType === "foreign" ? "BE0123456789" : "12345678"}
           className="rounded border border-neutral-300 px-3 py-2"
         />
+
+        {employerType === "foreign" && (
+          <>
+            <label
+              htmlFor="registrationCountry"
+              className="mt-2 text-sm text-neutral-600"
+            >
+              Країна реєстрації компанії
+            </label>
+            <select
+              id="registrationCountry"
+              value={registrationCountry}
+              onChange={(e) => setRegistrationCountry(e.target.value)}
+              className="rounded border border-neutral-300 px-3 py-2"
+            >
+              <option value="">Оберіть країну...</option>
+              {WORK_ABROAD_COUNTRIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-neutral-500">
+              Номер, країна та сайт (поле вище) подаються на перевірку
+              разом. Зміна країни, сайту чи типу знову переводить профіль у
+              статус &quot;на розгляді&quot;.
+            </p>
+          </>
+        )}
+
         <p className="text-xs text-neutral-500">
-          Оберіть тип і вкажіть номер — подамо на перевірку адміну, після
-          схвалення на профілі з&apos;явиться бейдж &quot;Перевірено&quot; і
-          зніметься ліміт на 1 вакансію. Без верифікації публікувати теж
-          можна, але лише одну вакансію.
+          {employerType === "foreign"
+            ? "Зарубіжні компанії публікують вакансії лише після схвалення верифікації адміном."
+            : "Оберіть тип і вкажіть номер — подамо на перевірку адміну, після схвалення на профілі з'явиться бейдж \"Перевірено\" і зніметься ліміт на 1 вакансію. Без верифікації публікувати теж можна, але лише одну вакансію."}
         </p>
 
         <label

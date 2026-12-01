@@ -1033,6 +1033,7 @@ export const EMPLOYER_TYPES = [
   { value: "noncommercial", label: "Некомерційна / бюджетна установа" },
   { value: "military_security", label: "ЗСУ / МВС / ДСНС" },
   { value: "fop", label: "ФОП / самозайнята особа" },
+  { value: "foreign", label: "Зарубіжна компанія (прямий найм)" },
 ] as const;
 
 export const EMPLOYER_TYPE_LABELS: Record<string, string> =
@@ -1045,12 +1046,37 @@ export const FREE_TIER_EMPLOYER_TYPES = new Set([
   "military_security",
 ]);
 
-// Юрособи звіряються по ЄДРПОУ, ФОП — по ІПН/РНОКПП.
+// Юрособи звіряються по ЄДРПОУ, ФОП — по ІПН/РНОКПП, зарубіжні компанії —
+// по номеру в реєстрі своєї країни чи VAT.
 export function registrationNumberLabel(
   employerType: string | null | undefined,
 ): string {
+  if (employerType === "foreign") return "Реєстраційний номер компанії / VAT";
   return employerType === "fop" ? "ІПН / РНОКПП" : "ЄДРПОУ";
 }
+
+// Формат реєстраційного номера залежить від типу: українські ЄДРПОУ/ІПН —
+// 8–10 цифр, а зарубіжні номери містять літери й роздільники (BE0123456789,
+// DE 123456789, GB-12345678). Не підміняє перевірку адміном: лише відсікає
+// явне сміття.
+export function isValidRegistrationNumber(
+  employerType: string | null | undefined,
+  value: string,
+): boolean {
+  if (value === "") return true;
+  if (employerType === "foreign") {
+    return /^[A-Za-z0-9][A-Za-z0-9 .\-/]{2,18}[A-Za-z0-9]$/.test(value);
+  }
+  return /^\d{8,10}$/.test(value);
+}
+
+// Зарубіжний роботодавець не може публікувати в цих категоріях: вони
+// стосуються української держави й силових структур, а їхні гейти
+// (isLowTrust) верифікованого не-ФОП роботодавця пропустили б.
+export const FOREIGN_EMPLOYER_BLOCKED_CATEGORIES = new Set([
+  "government",
+  "military",
+]);
 
 // Пари category:subcategory, де публікація вимагає верифікованої ЮРОСОБИ
 // (навіть верифікований ФОП недостатньо). Чотири різні причини потрапляння

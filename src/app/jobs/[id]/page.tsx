@@ -33,6 +33,8 @@ export default async function JobDetailPage({
       companyPhoneVisible: employerProfiles.phoneVisible,
       intermediaryListDate: employerProfiles.intermediaryListDate,
       mlcCertificate: employerProfiles.mlcCertificate,
+      companyType: employerProfiles.employerType,
+      companyRegistrationCountry: employerProfiles.registrationCountry,
     })
     .from(jobs)
     .innerJoin(employerProfiles, eq(jobs.employerId, employerProfiles.id))
@@ -52,6 +54,8 @@ export default async function JobDetailPage({
     companyPhoneVisible,
     intermediaryListDate,
     mlcCertificate,
+    companyType,
+    companyRegistrationCountry,
   } = row;
   const publicCompanyName = displayName || companyName;
 
@@ -116,6 +120,20 @@ export default async function JobDetailPage({
         </div>
         {companyPhoneVisible && companyPhone && (
           <p className="text-sm text-neutral-500">{companyPhone}</p>
+        )}
+        {companyType === "foreign" && (
+          <p className="text-xs text-neutral-500">
+            Зарубіжний роботодавець
+            {companyRegistrationCountry
+              ? ` (${
+                  WORK_ABROAD_COUNTRY_LABELS[companyRegistrationCountry] ??
+                  companyRegistrationCountry
+                })`
+              : ""}
+            {companyVerified === "verified"
+              ? " · компанію перевірено адміністрацією"
+              : ""}
+          </p>
         )}
         {job.workAbroadCountry && intermediaryListDate && (
           <p className="text-xs text-neutral-500">

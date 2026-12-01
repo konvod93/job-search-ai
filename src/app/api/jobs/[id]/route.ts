@@ -31,6 +31,7 @@ import {
   WORK_ABROAD_COUNTRY_CODES,
   workAbroadGateError,
   looksLikeWorkAbroad,
+  FOREIGN_EMPLOYER_BLOCKED_CATEGORIES,
 } from "@/lib/job-options";
 
 const CATEGORY_VALUES = [
@@ -352,12 +353,34 @@ export async function PATCH(
       parsed.data.workAbroadCountry !== undefined
         ? parsed.data.workAbroadCountry
         : row.job.workAbroadCountry;
+    //
+    // Зарубіжна компанія з прямим наймом — див. POST /api/jobs.
+    const isForeignDirect = row.employerType === "foreign";
+    if (isForeignDirect && row.verificationStatus !== "verified") {
+      return NextResponse.json(
+        {
+          error:
+            "Зарубіжні компанії публікують вакансії лише після верифікації. Вкажіть у профілі реєстраційний номер/VAT, країну реєстрації та сайт компанії: адмін звірить їх із реєстром вашої країни та перевірить, що поштова адреса на домені сайту.",
+        },
+        { status: 403 },
+      );
+    }
+    if (isForeignDirect && FOREIGN_EMPLOYER_BLOCKED_CATEGORIES.has(effectiveCategory)) {
+      return NextResponse.json(
+        {
+          error:
+            "Зарубіжні компанії не можуть публікувати вакансії в категоріях державних органів та військових професій.",
+        },
+        { status: 403 },
+      );
+    }
     const isAbroad =
       !!effectiveWorkAbroadCountry ||
       (effectiveCategory === "maritime_transport" &&
-        effectiveIsForeignVesselCrewing);
+        effectiveIsForeignVesselCrewing) ||
+      isForeignDirect;
     const abroadError = workAbroadGateError({
-      isAbroad,
+      isAbroad: isAbroad && !isForeignDirect,
       country: effectiveWorkAbroadCountry,
       verified: row.verificationStatus === "verified",
       listDate: row.intermediaryListDate,
